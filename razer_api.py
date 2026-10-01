@@ -13,11 +13,19 @@ Two capabilities:
   - persistent (VARSTORE) static colour (write-only, on-board memory --
     never auto-apply or poll this op, see the VARSTORE warning below)
 
-Storage flag (argument byte [0] of every lighting command):
+Storage byte (argument byte [0] of every lighting command):
   NOSTORE  0x00  applies to the live device, lost on power cycle
-  VARSTORE 0x01  commits to the device's own flash
+  VARSTORE 0x01  commits to the device's own flash, on-board profile 1
+  0x02..         the same, for on-board profiles 2 onwards
 
-This always sends VARSTORE for colour writes -- the entire point of this
+A device with several on-board profiles keeps a separate stored lighting
+effect per profile and shows the active one's on wake, so a colour stored
+to profile 1 while the device runs profile 2 is accepted (status 0x02) and
+then never shown. Colour writes therefore go to whichever profile the
+device reports as active (active_profile()), falling back to VARSTORE for
+a device that can't say.
+
+This always sends a flash-storing write for colours -- the entire point of this
 plugin is a colour that survives sleep/reboot with no daemon running. Flash
 has a finite (if very large) write-cycle budget, so this must only ever be
 invoked by an explicit user action (a panel button press), never by a timer
@@ -78,6 +86,11 @@ KNOWN_DEVICES = {
 }
 
 STATUS_SUCCESS = 0x02
+
+# Highest on-board profile id a colour write will ever target. The Naga V3
+# Pro reports 5; anything the device claims beyond that is treated as a
+# garbled reply rather than sent back to it as a storage byte.
+MAX_PROFILES = 5
 
 _PID_RE = re.compile(r"[0-9A-Fa-f]{1,4}")
 _COLOR_RE = re.compile(r"[0-9A-Fa-f]{6}")
@@ -236,19 +249,38 @@ def read_battery(path, txn):
     return (level[9] / 255 * 100, bool(charging[9]))
 
 
+def active_profile(path, txn):
+    """The on-board profile the device is running, as a storage byte.
+
+    VARSTORE (profile 1) for a device that doesn't answer the query --
+    including every single-profile device, which is what this plugin did
+    unconditionally before profiles were known about.
+    """
+    try:
+        status, reply = send(path, make_report(txn, 0x05, 0x84, 0x0C))
+    except OSError:
+        return VARSTORE
+    profile = reply[8]
+    if status != STATUS_SUCCESS or not 1 <= profile <= MAX_PROFILES:
+        return VARSTORE
+    return profile
+
+
 def apply_color(path, txn, rgb):
     """Write a persistent static colour to every LED index the device has.
 
-    Always VARSTORE -- see the module docstring's flash-wear warning. A
-    per-index "not supported" (0x05) reply is expected on devices with
-    fewer zones than LED_IDS lists and is not treated as failure; only
-    "every index failed" is.
+    Always stored to flash, in the active profile -- see the module
+    docstring's flash-wear warning and profile note. A per-index "not
+    supported" (0x05) reply is expected on devices with fewer zones than
+    LED_IDS lists and is not treated as failure; only "every index failed"
+    is.
     """
     r, g, b = rgb
+    storage = active_profile(path, txn)
     any_ok = False
     for led_id in LED_IDS:
         report = make_report(txn, 0x0F, 0x02, 0x09,
-                              (VARSTORE, led_id, 0x01, 0x00, 0x00, 0x01, r, g, b))
+                              (storage, led_id, 0x01, 0x00, 0x00, 0x01, r, g, b))
         try:
             status, _reply = send(path, report)
         except OSError:

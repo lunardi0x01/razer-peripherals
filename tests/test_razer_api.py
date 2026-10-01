@@ -314,21 +314,61 @@ class ReadBatteryTests(unittest.TestCase):
             self.assertIsNone(ra.read_battery("/dev/hidraw3", 0x1F))
 
 
+def _profile_reply(profile):
+    reply = bytearray(ra.REPORT_LEN)
+    reply[8] = profile
+    return reply
+
+
+class ActiveProfileTests(unittest.TestCase):
+    def test_reports_the_profile_the_device_is_running(self):
+        with mock.patch.object(ra, "send", return_value=(ra.STATUS_SUCCESS, _profile_reply(2))):
+            self.assertEqual(ra.active_profile("/dev/hidraw13", 0x1F), 2)
+
+    def test_device_without_profiles_falls_back_to_varstore(self):
+        with mock.patch.object(ra, "send", return_value=(0x05, _profile_reply(0))):
+            self.assertEqual(ra.active_profile("/dev/hidraw3", 0x1F), ra.VARSTORE)
+
+    def test_out_of_range_profile_falls_back_to_varstore(self):
+        # 0 would be NOSTORE -- a volatile write reported as a saved one.
+        for bogus in (0, ra.MAX_PROFILES + 1, 0xFF):
+            with mock.patch.object(ra, "send", return_value=(ra.STATUS_SUCCESS, _profile_reply(bogus))):
+                self.assertEqual(ra.active_profile("/dev/hidraw3", 0x1F), ra.VARSTORE)
+
+    def test_oserror_falls_back_to_varstore(self):
+        with mock.patch.object(ra, "send", side_effect=OSError()):
+            self.assertEqual(ra.active_profile("/dev/hidraw3", 0x1F), ra.VARSTORE)
+
+
 class ApplyColorTests(unittest.TestCase):
-    def test_sends_varstore_to_every_led_id(self):
+    def _record_writes(self, profile):
         seen = []
 
         def fake_send(path, report):
-            seen.append((report[8], report[9]))  # storage flag, led id
+            if report[6] == 0x05:  # the active-profile query
+                return (ra.STATUS_SUCCESS, _profile_reply(profile))
+            seen.append((report[8], report[9]))  # storage byte, led id
             return (ra.STATUS_SUCCESS, bytearray(ra.REPORT_LEN))
 
         with mock.patch.object(ra, "send", side_effect=fake_send):
             ok = ra.apply_color("/dev/hidraw3", 0x1F, (0x00, 0x22, 0xAA))
+        return ok, seen
+
+    def test_sends_varstore_to_every_led_id(self):
+        ok, seen = self._record_writes(profile=1)
         self.assertTrue(ok)
         self.assertEqual(len(seen), len(ra.LED_IDS))
         for storage, led_id in seen:
             self.assertEqual(storage, ra.VARSTORE)
         self.assertEqual([led for _s, led in seen], list(ra.LED_IDS))
+
+    def test_stores_to_the_active_profile_not_always_profile_1(self):
+        # A colour stored to profile 1 while the mouse runs profile 2 is
+        # accepted and then never shown -- it comes back on wake as profile
+        # 2's own effect.
+        ok, seen = self._record_writes(profile=2)
+        self.assertTrue(ok)
+        self.assertEqual({storage for storage, _led in seen}, {2})
 
     def test_not_supported_led_does_not_fail_whole_call(self):
         with mock.patch.object(ra, "send", return_value=(0x05, bytearray(ra.REPORT_LEN))):
