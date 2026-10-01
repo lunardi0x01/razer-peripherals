@@ -225,7 +225,7 @@ Panel {
 
                 Text {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: modelData.name
+                  text: RazerApi.displayName(modelData)
                   textFormat: Text.PlainText
                   color: root.bar.foreground
                   font.family: root.bar.fontFamily

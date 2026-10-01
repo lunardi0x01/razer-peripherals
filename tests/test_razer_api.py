@@ -340,6 +340,27 @@ class ActiveProfileTests(unittest.TestCase):
             self.assertEqual(ra.active_profile("/dev/hidraw3", 0x1F), ra.VARSTORE)
 
 
+class ShownProfileTests(unittest.TestCase):
+    def _shown(self, count, active):
+        def fake_send(path, report):
+            value = count if report[7] == 0x80 else active
+            if value is None:
+                return (0x05, _profile_reply(0))
+            return (ra.STATUS_SUCCESS, _profile_reply(value))
+
+        with mock.patch.object(ra, "send", side_effect=fake_send):
+            return ra.shown_profile("/dev/hidraw13", 0x1F)
+
+    def test_multi_profile_device_reports_its_active_profile(self):
+        self.assertEqual(self._shown(count=5, active=3), 3)
+
+    def test_single_profile_device_is_not_labelled(self):
+        self.assertIsNone(self._shown(count=1, active=1))
+
+    def test_device_without_profiles_is_not_labelled(self):
+        self.assertIsNone(self._shown(count=None, active=None))
+
+
 class ApplyColorTests(unittest.TestCase):
     def _record_writes(self, profile):
         seen = []
@@ -435,6 +456,27 @@ class DispatchTests(unittest.TestCase):
         self._patch = mock.patch.object(ra, "STATE_PATH", self.state_path)
         self._patch.start()
         self.addCleanup(self._patch.stop)
+        # The fake paths below are real hidraw node names; unpatched, the
+        # profile query would talk to whatever is plugged in there.
+        self._profile_patch = mock.patch.object(ra, "shown_profile", return_value=None)
+        self.shown_profile = self._profile_patch.start()
+        self.addCleanup(self._profile_patch.stop)
+
+    def test_get_status_reports_the_active_profile_of_a_responsive_device(self):
+        self.shown_profile.return_value = 2
+        with mock.patch.object(ra, "discover", return_value=[("/dev/hidraw13", "E8", 0x1F)]), \
+             mock.patch.object(ra, "read_battery", return_value=(50.0, False)), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            ra._get_status()
+        self.assertEqual(json.loads(out.getvalue())["devices"][0]["profile"], 2)
+
+    def test_get_status_claims_no_profile_for_a_sleeping_device(self):
+        ra._save_state({"devices": {"E8": {"percent": 40.0, "lastColor": "0022AA"}}})
+        with mock.patch.object(ra, "discover", return_value=[]), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            ra._get_status()
+        self.assertIsNone(json.loads(out.getvalue())["devices"][0]["profile"])
+        self.shown_profile.assert_not_called()
 
     def test_get_status_reports_responsive_device(self):
         with mock.patch.object(ra, "discover", return_value=[("/dev/hidraw3", "E8", 0x1F)]), \

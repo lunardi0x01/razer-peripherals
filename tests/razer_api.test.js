@@ -124,6 +124,18 @@ test("parseStatus keeps the device id and falls back to the pid without one", ()
   assert.equal(devices[1].id, "E8")
 })
 
+test("parseStatus keeps a real profile number and drops anything else", () => {
+  const profiles = [2, 0, 6, 2.5, "2", null, undefined].map((profile) =>
+    RazerApi.parseStatus(JSON.stringify({ devices: [{ pid: "E8", name: "Naga V3 Pro", profile }] }))[0].profile)
+  assert.deepEqual(profiles, [2, null, null, null, null, null, null])
+})
+
+test("displayName adds the profile only when there is one", () => {
+  assert.equal(RazerApi.displayName({ name: "Naga V3 Pro", profile: 1 }), "Naga V3 Pro (Profile 1)")
+  assert.equal(RazerApi.displayName({ name: "BlackWidow V3 Mini", profile: null }), "BlackWidow V3 Mini")
+  assert.equal(RazerApi.displayName(null), "")
+})
+
 test("connectionLabel renders only the two real connection states", () => {
   assert.equal(RazerApi.connectionLabel("wired"), "wired")
   assert.equal(RazerApi.connectionLabel("wireless"), "wireless")

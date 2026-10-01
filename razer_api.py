@@ -249,6 +249,22 @@ def read_battery(path, txn):
     return (level[9] / 255 * 100, bool(charging[9]))
 
 
+def _profile_query(path, txn, cmd_id):
+    """One profile-class (0x05) reading in 1..MAX_PROFILES, or None.
+
+    0x80 is how many on-board profiles the device has, 0x84 which one it's
+    running. A device without profiles answers "not supported" (0x05).
+    """
+    try:
+        status, reply = send(path, make_report(txn, 0x05, cmd_id, 0x0C))
+    except OSError:
+        return None
+    value = reply[8]
+    if status != STATUS_SUCCESS or not 1 <= value <= MAX_PROFILES:
+        return None
+    return value
+
+
 def active_profile(path, txn):
     """The on-board profile the device is running, as a storage byte.
 
@@ -256,14 +272,20 @@ def active_profile(path, txn):
     including every single-profile device, which is what this plugin did
     unconditionally before profiles were known about.
     """
-    try:
-        status, reply = send(path, make_report(txn, 0x05, 0x84, 0x0C))
-    except OSError:
-        return VARSTORE
-    profile = reply[8]
-    if status != STATUS_SUCCESS or not 1 <= profile <= MAX_PROFILES:
-        return VARSTORE
-    return profile
+    return _profile_query(path, txn, 0x84) or VARSTORE
+
+
+def shown_profile(path, txn):
+    """The active profile, if it's worth naming in the panel, else None.
+
+    Only a device with more than one profile gets one: "Profile 1" on the
+    keyboard, which has no other, would be noise. It's what the mouse's
+    profile button changes, and what a colour save lands in.
+    """
+    count = _profile_query(path, txn, 0x80)
+    if count is None or count < 2:
+        return None
+    return _profile_query(path, txn, 0x84)
 
 
 def apply_color(path, txn, rgb):
@@ -365,7 +387,7 @@ def _save_state(state):
 # ---------------------------------------------------------------------------
 # Dispatch ops
 
-def _device_record(pid, entry, responsive):
+def _device_record(pid, entry, responsive, profile=None):
     """One PID's view of a device, before sibling PIDs are merged in.
 
     Everything but the battery reading comes from the local table rather
@@ -390,6 +412,7 @@ def _device_record(pid, entry, responsive):
         "charging": bool(entry.get("charging", False)),
         "lastColor": color if isinstance(color, str) else "",
         "responsive": responsive,
+        "profile": profile,
         "updatedAt": updated,
     }
 
@@ -465,7 +488,10 @@ def _get_status():
                 "updatedAt": int(time.time()),
             }
             known[pid] = entry
-        records.append(_device_record(pid, entry, reading is not None))
+        # Not persisted: a remembered profile would be a guess, since the
+        # button can change it without this plugin hearing about it.
+        profile = shown_profile(path, txn) if reading is not None else None
+        records.append(_device_record(pid, entry, reading is not None, profile))
 
     # Known-but-currently-asleep devices still show their last reading, so
     # the panel doesn't blank out just because a wireless peripheral is idle.

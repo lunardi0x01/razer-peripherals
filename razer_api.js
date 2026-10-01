@@ -26,6 +26,9 @@ var VALID_KINDS = ["keyboard", "mouse", "unknown"]
 // device table, so there's nothing to claim about how it's attached.
 var VALID_CONNECTIONS = ["wired", "wireless", ""]
 
+// Same cap as razer_api.py's MAX_PROFILES.
+var MAX_PROFILES = 5
+
 function isValidPid(pid) {
   return PID_RE.test(String(pid))
 }
@@ -68,6 +71,15 @@ function connectionLabel(connection) {
   return connection === "wired" || connection === "wireless" ? connection : ""
 }
 
+// "Naga V3 Pro (Profile 2)". razer_api.py only reports a profile for a
+// device that has more than one, so the keyboard keeps its bare name.
+// Shown because a colour save lands in the active profile only -- a mouse
+// whose profile button got bumped otherwise looks like it lost its colour.
+function displayName(device) {
+  if (!device) return ""
+  return device.profile ? device.name + " (Profile " + device.profile + ")" : device.name
+}
+
 // First device of the given kind ("keyboard"/"mouse"), or null. The bar
 // widget needs a stable per-slot lookup, not just "whichever device is
 // lowest" -- device array order isn't guaranteed to put the keyboard
@@ -104,6 +116,8 @@ function parseStatus(text) {
     var lastColor = isValidHexColor(d.lastColor) ? String(d.lastColor).toUpperCase() : ""
     var kind = VALID_KINDS.indexOf(d.kind) !== -1 ? d.kind : "unknown"
     var connection = VALID_CONNECTIONS.indexOf(d.connection) !== -1 ? d.connection : ""
+    var profile = typeof d.profile === "number" && d.profile % 1 === 0 &&
+      d.profile >= 1 && d.profile <= MAX_PROFILES ? d.profile : null
     out.push({
       // id is the physical peripheral (both PIDs of one model share it);
       // pid is the interface to address a set-color at. The panel keys its
@@ -117,7 +131,8 @@ function parseStatus(text) {
       percent: percent,
       charging: !!d.charging,
       lastColor: lastColor,
-      responsive: !!d.responsive
+      responsive: !!d.responsive,
+      profile: profile
     })
   }
   return out
@@ -139,6 +154,7 @@ if (typeof module !== "undefined" && module.exports) {
     formatPercent: formatPercent,
     deviceIcon: deviceIcon,
     connectionLabel: connectionLabel,
+    displayName: displayName,
     findByKind: findByKind,
     MAX_JSON_TEXT_LENGTH: MAX_JSON_TEXT_LENGTH
   }
