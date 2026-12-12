@@ -63,7 +63,7 @@ TRANSACTIONS = (0x1F, 0x9F, 0x3F, 0x08, 0x00)
 # hardware other than the two this was built against.
 LED_IDS = (0x00, 0x01, 0x04, 0x05)
 
-# The two devices this has actually been tested on. A peripheral that can
+# The devices this has actually been tested on. A peripheral that can
 # run both wired and wireless enumerates as two *different* PIDs -- a cable
 # and a dongle/receiver are separate USB devices as far as hidraw is
 # concerned -- so this table is keyed by PID but carries the model name
@@ -75,6 +75,10 @@ LED_IDS = (0x00, 0x01, 0x04, 0x05)
 # keyboard reading and a mouse reading side by side rather than just
 # "whichever of the N devices is lowest".
 #
+# "battery": False marks a corded-only device. It has no charge to read, so
+# it must not be judged "asleep" for failing to report one, and there's
+# nothing to remember about it once it's unplugged.
+#
 # Anything not listed still works (protocol/discovery below is PID-agnostic)
 # but is shown as a raw "1532:PID" with no connection label, and is never
 # merged with anything -- see README.md's hardware-scope disclosure.
@@ -83,6 +87,7 @@ KNOWN_DEVICES = {
     "E8": {"model": "Naga V3 Pro", "kind": "mouse", "connection": "wireless"},
     "B4": {"model": "BlackWidow V3 Mini", "kind": "keyboard", "connection": "wireless"},
     "258": {"model": "BlackWidow V3 Mini", "kind": "keyboard", "connection": "wired"},
+    "99": {"model": "Basilisk V3", "kind": "mouse", "connection": "wired", "battery": False},
 }
 
 STATUS_SUCCESS = 0x02
@@ -170,8 +175,28 @@ def send(path, report, settle=0.06):
         os.close(fd)
 
 
+# HID descriptor items for "Report Count 90, Feature": the 90-byte report
+# every command here travels in.
+CONTROL_REPORT = bytes((0x95, REPORT_LEN, 0xB1))
+
+
+def _is_control_interface(node):
+    """Whether a hidraw node declares Razer's 90-byte control report.
+
+    A Razer device has several interfaces (mouse, keyboard, media keys) and
+    only one takes commands. The others must not even be tried: sending one
+    to a Basilisk V3's mouse interface stalls it for 5 s, and repeated tries
+    made the mouse drop off USB and reconnect.
+    """
+    try:
+        with open(os.path.join(node, "device", "report_descriptor"), "rb") as f:
+            return CONTROL_REPORT in f.read(4096)
+    except OSError:
+        return False
+
+
 def razer_nodes():
-    """(path, pid) for every Razer (vendor 1532) hidraw node."""
+    """(path, pid) for every Razer (vendor 1532) control hidraw node."""
     out = []
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*"),
                         key=lambda p: int(re.sub(r"\D", "", p)) if re.sub(r"\D", "", p) else 0):
@@ -181,7 +206,7 @@ def razer_nodes():
         except OSError:
             continue
         m = re.search(r"HID_ID=[^:]*:0*1532:0*([0-9A-Fa-f]+)", uevent)
-        if not m:
+        if not m or not _is_control_interface(node):
             continue
         pid = m.group(1).upper().lstrip("0") or "0"
         out.append(("/dev/" + os.path.basename(node), pid))
@@ -219,6 +244,11 @@ def device_connection(pid):
     """"wired"/"wireless", or "" for a PID that isn't in the table."""
     info = KNOWN_DEVICES.get(pid)
     return info["connection"] if info else ""
+
+
+def device_has_battery(pid):
+    """False only for a PID known to be corded-only."""
+    return KNOWN_DEVICES.get(pid, {}).get("battery", True)
 
 
 def device_group(pid):
@@ -408,6 +438,7 @@ def _device_record(pid, entry, responsive, profile=None):
         "name": device_name(pid),
         "kind": device_kind(pid),
         "connection": device_connection(pid),
+        "hasBattery": device_has_battery(pid),
         "percent": percent,
         "charging": bool(entry.get("charging", False)),
         "lastColor": color if isinstance(color, str) else "",
@@ -476,8 +507,12 @@ def _get_status():
     seen = set()
     for pid, (path, txn) in responsive.items():
         seen.add(pid)
-        reading = read_battery(path, txn)
         entry = known.get(pid, {}) if isinstance(known.get(pid), dict) else {}
+        if not device_has_battery(pid):
+            # Answering discover() is all the proof of life there is.
+            records.append(_device_record(pid, entry, True, shown_profile(path, txn)))
+            continue
+        reading = read_battery(path, txn)
         if reading is not None:
             percent, charging = reading
             entry = {
@@ -497,6 +532,10 @@ def _get_status():
     # the panel doesn't blank out just because a wireless peripheral is idle.
     for pid, entry in known.items():
         if pid in seen or not isinstance(entry, dict):
+            continue
+        # A corded device that isn't answering is unplugged, not asleep. Its
+        # entry stays in the file so its colour is back when it is.
+        if not device_has_battery(pid):
             continue
         records.append(_device_record(pid, entry, False))
 

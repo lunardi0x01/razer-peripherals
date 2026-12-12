@@ -200,3 +200,15 @@ test("formatPercent renders a rounded percent or an em dash placeholder", () => 
   assert.equal(RazerApi.formatPercent(null), "—")
   assert.equal(RazerApi.formatPercent(undefined), "—")
 })
+
+test("a corded device has no battery, anything else is assumed to", () => {
+  const parse = (extra) => RazerApi.parseStatus(JSON.stringify({ devices: [{ pid: "99", ...extra }] }))[0]
+  assert.equal(parse({ hasBattery: false }).hasBattery, false)
+  assert.equal(parse({}).hasBattery, true)
+})
+
+test("tooltipPart says wired instead of a dash for a corded device", () => {
+  assert.equal(RazerApi.tooltipPart("Mouse", { hasBattery: false, percent: null }), "Mouse wired")
+  assert.equal(RazerApi.tooltipPart("Keyboard", { hasBattery: true, percent: 80 }), "Keyboard 80%")
+  assert.equal(RazerApi.tooltipPart("Mouse", null), "Mouse —")
+})

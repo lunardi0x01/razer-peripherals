@@ -58,8 +58,8 @@ BarWidget {
   }
 
   readonly property string tooltipText:
-    "Keyboard " + RazerApi.formatPercent(root.keyboardDevice ? root.keyboardDevice.percent : null) +
-    "  |  Mouse " + RazerApi.formatPercent(root.mouseDevice ? root.mouseDevice.percent : null)
+    RazerApi.tooltipPart("Keyboard", root.keyboardDevice) +
+    "  |  " + RazerApi.tooltipPart("Mouse", root.mouseDevice)
 
   visible: true
   implicitWidth: button.implicitWidth

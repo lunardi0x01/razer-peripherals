@@ -255,6 +255,7 @@ Panel {
               }
 
               Row {
+                visible: modelData.hasBattery
                 width: parent.width
                 spacing: Style.space(8)
 

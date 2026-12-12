@@ -118,6 +118,7 @@ class RazerNodesTests(unittest.TestCase):
             return io.StringIO(uevents[path])
 
         with mock.patch("glob.glob", return_value=globbed), \
+             mock.patch.object(ra, "_is_control_interface", return_value=True), \
              mock.patch("builtins.open", side_effect=lambda p, *a, **kw: fake_open(p)):
             nodes = ra.razer_nodes()
 
@@ -126,6 +127,33 @@ class RazerNodesTests(unittest.TestCase):
     def test_missing_uevent_is_skipped_not_raised(self):
         with mock.patch("glob.glob", return_value=["/sys/class/hidraw/hidraw3"]), \
              mock.patch("builtins.open", side_effect=OSError()):
+            self.assertEqual(ra.razer_nodes(), [])
+
+
+class ControlInterfaceTests(unittest.TestCase):
+    # Real descriptors from a Basilisk V3. Its mouse interface stalls for 5 s
+    # if sent a command, so it must never be listed as a node to try.
+    MOUSE = bytes.fromhex(
+        "05010902a1010901a100050919012905150025017505950581027501950b8103050c0a3802"
+        "1581257f750895018106050109381581257f7508950181060930093116008026ff7f751095028106c0c0")
+    CONTROL = bytes.fromhex("050c0901a1010600ff0902150025017508955ab101c0")
+
+    def check(self, descriptor):
+        with mock.patch("builtins.open", return_value=io.BytesIO(descriptor)):
+            return ra._is_control_interface("/sys/class/hidraw/hidraw14")
+
+    def test_only_the_interface_with_the_control_report_counts(self):
+        self.assertTrue(self.check(self.CONTROL))
+        self.assertFalse(self.check(self.MOUSE))
+
+    def test_unreadable_descriptor_is_not_tried(self):
+        with mock.patch("builtins.open", side_effect=OSError()):
+            self.assertFalse(ra._is_control_interface("/sys/class/hidraw/hidraw14"))
+
+    def test_razer_nodes_leaves_out_other_interfaces(self):
+        with mock.patch("glob.glob", return_value=["/sys/class/hidraw/hidraw11"]), \
+             mock.patch.object(ra, "_is_control_interface", return_value=False), \
+             mock.patch("builtins.open", return_value=io.StringIO("HID_ID=0003:00001532:00000099\n")):
             self.assertEqual(ra.razer_nodes(), [])
 
 
@@ -491,6 +519,31 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(payload["devices"][0]["kind"], "mouse")
         self.assertEqual(payload["devices"][0]["connection"], "wireless")
         self.assertEqual(payload["devices"][0]["id"], ra.device_group("E8"))
+
+    def test_get_status_lists_a_corded_mouse_as_live_without_asking_for_a_battery(self):
+        ra._save_state({"devices": {"99": {"lastColor": "0022AA"}}})
+        self.shown_profile.return_value = 2
+        with mock.patch.object(ra, "discover", return_value=[("/dev/hidraw3", "99", 0x1F)]), \
+             mock.patch.object(ra, "read_battery") as battery, \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            ra._get_status()
+        battery.assert_not_called()
+        device = json.loads(out.getvalue())["devices"][0]
+        self.assertEqual(device["name"], "Basilisk V3")
+        self.assertEqual(device["kind"], "mouse")
+        self.assertFalse(device["hasBattery"])
+        self.assertTrue(device["responsive"])
+        self.assertIsNone(device["percent"])
+        self.assertEqual(device["profile"], 2)
+        self.assertEqual(device["lastColor"], "0022AA")
+
+    def test_get_status_drops_an_unplugged_corded_mouse_but_keeps_its_colour(self):
+        ra._save_state({"devices": {"99": {"lastColor": "0022AA"}}})
+        with mock.patch.object(ra, "discover", return_value=[]), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            ra._get_status()
+        self.assertEqual(json.loads(out.getvalue())["devices"], [])
+        self.assertEqual(ra._load_state()["devices"]["99"]["lastColor"], "0022AA")
 
     def test_get_status_relabels_a_device_named_by_an_older_version(self):
         # State files written before wired/wireless merging stored names

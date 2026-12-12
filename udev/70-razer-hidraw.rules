@@ -1,0 +1,19 @@
+# Grants access to Razer (vendor 1532) HID feature-report interfaces --
+# without this, razer_api.py can only read battery / write persistent
+# colour as root.
+#
+# TAG+="uaccess" asks systemd-logind to give the user at the active seat
+# access automatically: no group, no re-login. The number in this file's
+# name matters. systemd applies the tag in 73-seat-late.rules, so a rule
+# that sorts after it (this one used to be 99-) tags the device too late
+# and no ACL is ever added.
+#
+# GROUP="uucp" is a fallback for sessions without a seat, such as SSH. It
+# only does anything for members of that group.
+#
+# Install:
+#   sudo install -m 644 udev/70-razer-hidraw.rules /etc/udev/rules.d/
+#   sudo rm -f /etc/udev/rules.d/99-razer-hidraw.rules
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --action=change --subsystem-match=hidraw
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", MODE="0660", GROUP="uucp", TAG+="uaccess"

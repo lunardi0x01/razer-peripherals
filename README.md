@@ -27,15 +27,16 @@ required.
 This talks directly to `/dev/hidraw*` using a reverse-engineered vendor
 feature-report protocol (taken from OpenRazer's `razerchromacommon.c`), not
 an official Razer API — there isn't one for this. It has been **verified on
-exactly two devices**:
+exactly three devices**:
 
-| | Naga V3 Pro | BlackWidow V3 Mini |
-|---|---|---|
-| PID (wired) | `1532:00E7` | `1532:0258` |
-| PID (wireless) | `1532:00E8` | arrives as `1532:00B4` |
+| | Naga V3 Pro | BlackWidow V3 Mini | Basilisk V3 |
+|---|---|---|---|
+| PID (wired) | `1532:00E7` | `1532:0258` | `1532:0099` |
+| PID (wireless) | `1532:00E8` | arrives as `1532:00B4` | none, corded only |
+| Battery | yes | yes | none, so no battery row |
 
-Discovery and the colour-write path are PID-agnostic (they sweep interfaces/
-transaction IDs and probe every LED index rather than assuming a fixed
+Discovery and the colour-write path are PID-agnostic (they use whichever
+interface declares Razer's 90-byte control report, sweep transaction IDs and probe every LED index rather than assuming a fixed
 layout), so other Razer HID devices may well work — but that's untested.
 An unrecognized device is still shown, labelled by its raw `1532:PID`
 instead of a friendly name. Community reports indicate some newer Razer
@@ -46,24 +47,18 @@ bug in this plugin.
 **Needs a one-time udev rule** — install it before anything else:
 
 ```sh
-sudo cp udev/99-razer-hidraw.rules /etc/udev/rules.d/
-sudo usermod -aG uucp "$USER"
+sudo install -m 644 udev/70-razer-hidraw.rules /etc/udev/rules.d/
+sudo rm -f /etc/udev/rules.d/99-razer-hidraw.rules   # the old name, if installed
 sudo udevadm control --reload-rules
+sudo udevadm trigger --action=change --subsystem-match=hidraw
 ```
 
-Then log out and back in (group membership is fixed at login), and unplug/
-replug both devices (or reboot) so they re-enumerate under the new rule.
-Without this, `razer_api.py` can only read/write these devices as root.
-
-The rule *also* sets `TAG+="uaccess"`, which is meant to grant this
-automatically via `systemd-logind`'s per-session device ACLs with no group/
-install step at all — that's the documented "just works" mechanism, and it
-may be all you need. It was verified **not** to reliably fire on at least
-one real machine (Arch + systemd 261: a genuine hotplug correctly tagged
-the device, but no per-user ACL was actually added — a manual `setfacl` on
-the same node worked fine, ruling out a filesystem/ACL-support problem).
-`GROUP="uucp"` is the fallback this plugin actually depends on; see
-`udev/99-razer-hidraw.rules` for the full writeup.
+Without this, `razer_api.py` can only read/write these devices as root. The
+rule tags the devices `uaccess`, so systemd-logind gives whoever is at the
+screen access, with no group or re-login. Keep the `70-`: systemd applies
+the tag in `73-seat-late.rules`, so under its old `99-` name the rule was
+too late and needed the `uucp` group instead. That group still works as a
+fallback for sessions without a seat, such as SSH.
 
 ## Flash writes — read before mashing Apply
 

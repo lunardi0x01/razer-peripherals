@@ -128,6 +128,8 @@ function parseStatus(text) {
       name: sanitizeName(d.name || ("1532:" + d.pid)),
       kind: kind,
       connection: connection,
+      // Only an explicit false hides the battery row.
+      hasBattery: d.hasBattery !== false,
       percent: percent,
       charging: !!d.charging,
       lastColor: lastColor,
@@ -142,6 +144,13 @@ function formatPercent(percent) {
   return percent === null || percent === undefined ? "—" : Math.round(percent) + "%"
 }
 
+// One device's part of the bar tooltip: "Keyboard 80%", or "Mouse wired"
+// for a corded one, where a dash would read as a failed battery check.
+function tooltipPart(label, device) {
+  if (device && device.hasBattery === false) return label + " wired"
+  return label + " " + formatPercent(device ? device.percent : null)
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     apiCmd: apiCmd,
@@ -152,6 +161,7 @@ if (typeof module !== "undefined" && module.exports) {
     parseJson: parseJson,
     parseStatus: parseStatus,
     formatPercent: formatPercent,
+    tooltipPart: tooltipPart,
     deviceIcon: deviceIcon,
     connectionLabel: connectionLabel,
     displayName: displayName,

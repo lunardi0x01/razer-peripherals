@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "lunardi0x01.razer-peripherals",
   "name": "Omarchy Razer Peripherals",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "James Lunardi",
   "license": "MIT",
   "description": "Battery levels for your Razer keyboard and mouse, plus persistent (on-device) lighting colour control.",
